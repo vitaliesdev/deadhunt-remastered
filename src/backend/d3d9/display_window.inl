@@ -63,6 +63,30 @@ static void MakeBorderless(HWND wnd, const D3DPRESENT_PARAMETERS* pp)
     Log("Ventana sin bordes %dx%d (imagen %dx%d)", ww, wh, bw, bh);
 }
 
+// Windows' own d3d9.dll keeps the device's function table in the device object and writes the
+// original entries back a few seconds after creation (DXVK does not). Our hooks are then bypassed:
+// no effects, no new HUD or menus, and the game texts the mod hides are never redrawn. Check the
+// table from places that run every frame (the engine text hook) and hook it again when needed.
+static bool g_realIsDxvk;                  // set by LoadReal (proxy_exports.inl)
+static IDirect3DDevice9* g_hookDev;        // the game's device
+static int g_hookRestores;
+static HRESULT STDMETHODCALLTYPE hkReset(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS* pp);
+
+static void EnsureDeviceHooks()
+{
+    IDirect3DDevice9* dev = g_hookDev;
+    if (!dev) return;
+    void** vt = *(void***)dev;
+    if (vt[17] == (void*)hkPresent && vt[16] == (void*)hkReset && vt[41] == (void*)hkBeginScene &&
+        vt[81] == (void*)hkDP && vt[82] == (void*)hkDIP && vt[83] == (void*)hkDPUP)
+        return;
+    if (++g_hookRestores <= 10)
+        Log("Direct3D restauro la tabla de funciones del dispositivo: enganches aplicados de nuevo (%d)", g_hookRestores);
+    if (void* o = HookVtable(dev, 17, (void*)hkPresent)) oPresent = (PFN_Present)o;
+    if (void* o = HookVtable(dev, 16, (void*)hkReset))   oReset = (PFN_Reset)o;
+    HookDeviceTable(dev);
+}
+
 static HRESULT STDMETHODCALLTYPE hkReset(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS* pp)
 {
     ReleaseResources();   // D3DPOOL_DEFAULT resources must go before Reset
@@ -79,6 +103,7 @@ static HRESULT STDMETHODCALLTYPE hkReset(IDirect3DDevice9* dev, D3DPRESENT_PARAM
     pp->EnableAutoDepthStencil = autoDS;
     if (SUCCEEDED(hr) && g_depthWanted) CreateDepth(dev);
     if (SUCCEEDED(hr)) MakeBorderless(pp->hDeviceWindow ? pp->hDeviceWindow : g_hwnd, pp);
+    EnsureDeviceHooks();
     return hr;
 }
 
@@ -106,8 +131,10 @@ static HRESULT STDMETHODCALLTYPE hkCreateDevice(IDirect3D9* d3d, UINT ad, D3DDEV
         if (void* o = HookVtable(*out, 17, (void*)hkPresent)) oPresent = (PFN_Present)o;
         if (void* o = HookVtable(*out, 16, (void*)hkReset))   oReset = (PFN_Reset)o;
         g_profile = IniF(L"Debug", L"Profile", 0) != 0;
-        g_bufFix = IniF(L"Buffers", L"Fix", 1) != 0;
+        // the buffer pool fix targets DXVK's CPU/GPU sync stalls; Windows' d3d9 does not need it
+        g_bufFix = g_realIsDxvk && IniF(L"Buffers", L"Fix", 1) != 0;
         InstallHooks(*out);
+        g_hookDev = *out;
         MenuArtStartup(*out, pp->hDeviceWindow ? pp->hDeviceWindow : wnd, pp);
         Log("Dispositivo creado %ux%u, MSAA %d", pp->BackBufferWidth, pp->BackBufferHeight, pp->MultiSampleType);
     } else {

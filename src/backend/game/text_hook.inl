@@ -4,6 +4,7 @@
 static bool g_textProbe;
 static int __stdcall OnTextDraw(DWORD ret, void* font, DWORD* a)
 {
+    EnsureDeviceHooks();      // runs every frame on menus, loading screens and the HUD
     static int hudTexts;
     if (g_textProbe && ret > 0x4c7000 && ret < 0x4c8b00 && hudTexts < 60) {
         hudTexts++;

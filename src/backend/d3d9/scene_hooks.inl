@@ -35,7 +35,9 @@ static HRESULT STDMETHODCALLTYPE hkClear(IDirect3DDevice9* d, DWORD n, const D3D
     return oClear(d, n, r, flags, c, z, st);
 }
 
-static void InstallHooks(IDirect3DDevice9* dev)
+// Patches the device's function table. Safe to call again: entries already pointing at our hooks
+// are left alone, entries Windows has put back are hooked again (see EnsureDeviceHooks).
+static void HookDeviceTable(IDirect3DDevice9* dev)
 {
     if (void* o = HookVtable(dev, 41, (void*)hkBeginScene)) oBeginScene = (PFN_Scene)o;
     if (void* o = HookVtable(dev, 42, (void*)hkEndScene))   oEndScene = (PFN_Scene)o;
@@ -43,9 +45,6 @@ static void InstallHooks(IDirect3DDevice9* dev)
     if (void* o = HookVtable(dev, 51, (void*)hkSetLight))   oSetLight = (PFN_SetLight)o;
     if (void* o = HookVtable(dev, 91, (void*)hkCreateVS))   oCreateVS = (PFN_CreateVS)o;
     if (void* o = HookVtable(dev, 94, (void*)hkSetVSConstF)) oSetVSConstF = (PFN_SetVSConstF)o;
-    LARGE_INTEGER fq;
-    QueryPerformanceFrequency(&fq);
-    g_qpcMs = 1000.0 / (double)fq.QuadPart;
     if (g_bufFix || g_profile) {
         if (void* o = HookVtable(dev, 26, (void*)hkCVB)) oCVB = (PFN_CVB)o;
         if (void* o = HookVtable(dev, 27, (void*)hkCIB)) oCIB = (PFN_CIB)o;
@@ -55,10 +54,17 @@ static void InstallHooks(IDirect3DDevice9* dev)
     if (void* o = HookVtable(dev, 44, (void*)hkSetTransform)) oSetTransform = (PFN_SetTransform)o;
     if (void* o = HookVtable(dev, 83, (void*)hkDPUP))  oDPUP = (PFN_DPUP)o;
     if (void* o = HookVtable(dev, 84, (void*)hkDIPUP)) oDIPUP = (PFN_DIPUP)o;
-    if (g_profile) {
+    if (g_profile)
         if (void* o = HookVtable(dev, 23, (void*)hkCTex))  oCTex = (PFN_CTex)o;
-        Log("Perfilador activo: se registran los fotogramas lentos");
-    }
+}
+
+static void InstallHooks(IDirect3DDevice9* dev)
+{
+    LARGE_INTEGER fq;
+    QueryPerformanceFrequency(&fq);
+    g_qpcMs = 1000.0 / (double)fq.QuadPart;
+    HookDeviceTable(dev);
+    if (g_profile) Log("Perfilador activo: se registran los fotogramas lentos");
     if (g_bufFix) Log("Arreglo de buffers activo");
 }
 

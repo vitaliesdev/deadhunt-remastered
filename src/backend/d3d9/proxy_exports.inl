@@ -4,20 +4,28 @@
 typedef IDirect3D9*(WINAPI* PFN_Create9)(UINT);
 static PFN_Create9 pRealCreate9;
 
+static PFN_Create9 LoadSystemD3D9()
+{
+    wchar_t sys[MAX_PATH], path[MAX_PATH];
+    GetSystemDirectoryW(sys, MAX_PATH);
+    swprintf_s(path, L"%s\\d3d9.dll", sys);
+    HMODULE m = LoadLibraryW(path);
+    PFN_Create9 f = m ? (PFN_Create9)GetProcAddress(m, "Direct3DCreate9") : nullptr;
+    Log("d3d9 real: %ls", f ? path : L"(no encontrado)");
+    return f;
+}
+
 static bool LoadReal()
 {
     if (pRealCreate9) return true;
     wchar_t path[MAX_PATH];
     swprintf_s(path, L"%sdxvk_d3d9.dll", g_dir);
-    HMODULE m = LoadLibraryW(path);
-    if (!m) {
-        wchar_t sys[MAX_PATH];
-        GetSystemDirectoryW(sys, MAX_PATH);
-        swprintf_s(path, L"%s\\d3d9.dll", sys);
-        m = LoadLibraryW(path);
-    }
-    if (m) pRealCreate9 = (PFN_Create9)GetProcAddress(m, "Direct3DCreate9");
-    Log("d3d9 real: %ls", pRealCreate9 ? path : L"(no encontrado)");
+    if (HMODULE m = LoadLibraryW(path))
+        if ((pRealCreate9 = (PFN_Create9)GetProcAddress(m, "Direct3DCreate9")) != nullptr) {
+            g_realIsDxvk = true;
+            Log("d3d9 real: %ls", path);
+        }
+    if (!pRealCreate9) pRealCreate9 = LoadSystemD3D9();
     return pRealCreate9 != nullptr;
 }
 
@@ -87,6 +95,12 @@ extern "C" IDirect3D9* WINAPI FX_Direct3DCreate9(UINT sdk)
 {
     if (!LoadReal()) return nullptr;
     IDirect3D9* d3d = pRealCreate9(sdk);
+    if (!d3d && g_realIsDxvk) {
+        // DXVK could not start (no suitable Vulkan driver): use Windows' Direct3D 9 instead
+        Log("DXVK no pudo iniciarse (controlador Vulkan no compatible): se usa el Direct3D 9 de Windows");
+        g_realIsDxvk = false;
+        if ((pRealCreate9 = LoadSystemD3D9()) != nullptr) d3d = pRealCreate9(sdk);
+    }
     if (d3d)
     {
         if (void* o = HookVtable(d3d, 16, (void*)hkCreateDevice)) oCreateDevice = (PFN_CreateDevice)o;
